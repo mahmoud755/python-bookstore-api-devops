@@ -1,0 +1,108 @@
+name: CI (Python Monorepo)
+
+on:
+  pull_request:
+    paths:
+      - "services/api/**"
+      - ".github/workflows/**"
+  push:
+    branches: ["main"]
+    paths:
+      - "services/api/**"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  SERVICE_PATH: services/api
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}-api
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.SERVICE_PATH }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+          cache-dependency-path: |
+            ${{ env.SERVICE_PATH }}/requirements.txt
+            ${{ env.SERVICE_PATH }}/requirements-dev.txt
+            ${{ env.SERVICE_PATH }}/pyproject.toml
+
+      - name: Install dependencies (requirements)
+        if: ${{ hashFiles(format('{0}/requirements.txt', env.SERVICE_PATH)) != '' }}
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
+
+      - name: Install dependencies (pyproject/poetry)
+        if: ${{ hashFiles(format('{0}/pyproject.toml', env.SERVICE_PATH)) != '' }}
+        run: |
+          python -m pip install --upgrade pip
+          pip install poetry
+          poetry install --no-interaction --no-ansi
+
+      - name: Lint (ruff)
+        run: |
+          python -m pip install ruff
+          ruff check .
+
+      - name: Run tests (pytest)
+        run: |
+          python -m pip install pytest
+          pytest -q
+
+  build_and_push:
+    needs: [test]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags, labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,format=long
+            type=raw,value=latest
+
+      - name: Build and push (service only)
+        uses: docker/build-push-action@v6
+        with:
+          context: 
+          file: ./${{ env.SERVICE_PATH }}/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+

@@ -1,0 +1,170 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bookstore-api
+  namespace: bookstore
+  labels:
+    app: bookstore-api
+    version: "1.0"
+  annotations:
+    description: "Bookstore API with startup probe and proper health checks"
+spec:
+  # Rolling update strategy for zero-downtime deployments
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1          # One extra pod during update
+      maxUnavailable: 0    # Never go below desired replicas
+  
+  replicas: 1
+  
+  selector:
+    matchLabels:
+      app: bookstore-api
+  
+  template:
+    metadata:
+      labels:
+        app: bookstore-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    
+    spec:
+      # Pod disruption policy - graceful termination
+      terminationGracePeriodSeconds: 30
+      
+      # Main application containers
+      containers:
+      - name: api
+        image: bookstore-api:latest
+        imagePullPolicy: Never  # For Minikube local images
+        
+        # Container port configuration
+        ports:
+        - name: http
+          containerPort: 8000
+          protocol: TCP
+        
+        # Environment variables from ConfigMap and Secrets
+        env:
+        - name: DATABASE_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: DATABASE_HOST
+        - name: DATABASE_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: DATABASE_PORT
+        - name: DATABASE_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: DATABASE_NAME
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-user
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-password
+        - name: DATABASE_URL
+          value: "postgresql://$(DB_USER):$(DB_PASSWORD)@$(DATABASE_HOST):$(DATABASE_PORT)/$(DATABASE_NAME)"
+        - name: APP_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: APP_NAME
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: LOG_LEVEL
+        - name: ENVIRONMENT
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: ENVIRONMENT
+        
+        # Resource requests and limits (prevents OOMKilled crashes)
+        resources:
+          requests:
+            memory: "256Mi"      # Minimum guaranteed memory
+            cpu: "250m"          # Minimum guaranteed CPU
+          limits:
+            memory: "512Mi"      # Maximum allowed memory
+            cpu: "500m"          # Maximum allowed CPU
+        
+        # STARTUP PROBE: Gives app time to initialize (solves recurring restart issue)
+        # Runs BEFORE liveness/readiness probes
+        startupProbe:
+          httpGet:
+            path: /health/live
+            port: 8000
+            scheme: HTTP
+          initialDelaySeconds: 5      # First check after 5s
+          periodSeconds: 5            # Check every 5s
+          timeoutSeconds: 3           # Wait max 3s for response
+          failureThreshold: 60        # Allow 60 failures = 5 minutes total
+          successThreshold: 1         # Success after 1 success
+        
+        # LIVENESS PROBE: Detects if app has deadlocked/crashed
+        # Only runs after startup probe succeeds
+        livenessProbe:
+          httpGet:
+            path: /health/live
+            port: 8000
+            scheme: HTTP
+          initialDelaySeconds: 30     # Give app time after startup probe passes
+          periodSeconds: 10           # Check every 10s
+          timeoutSeconds: 5           # Wait max 5s for response
+          failureThreshold: 3         # Restart after 3 failures (30s total)
+          successThreshold: 1
+        
+        # READINESS PROBE: Determines if app can accept traffic
+        # Can fail without restarting (just removes from service)
+        readinessProbe:
+          httpGet:
+            path: /health/ready
+            port: 8000
+            scheme: HTTP
+          initialDelaySeconds: 10     # First check after 10s
+          periodSeconds: 5            # Check frequently
+          timeoutSeconds: 3           # Wait max 3s for response
+          failureThreshold: 3         # Remove from traffic after 3 failures
+          successThreshold: 1         # Add back to traffic after 1 success
+        
+        # Graceful shutdown configuration
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - /bin/sh
+              - -c
+              - sleep 15  # Allow time for load balancer to drain connections
+        
+        # Security context (best practice)
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          runAsNonRoot: false
+      
+      # Pod-level security context
+      securityContext:
+        fsGroup: 1000
+      
+      # Service account
+      serviceAccountName: default
+      
+      # Restart policy (default: Always - but with probes, shouldn't constantly restart)
+      restartPolicy: Always
+      
+      # DNS policy
+      dnsPolicy: ClusterFirst
+

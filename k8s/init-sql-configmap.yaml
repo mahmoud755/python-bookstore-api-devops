@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: init-sql-config
+  namespace: bookstore
+data:
+  init.sql: |
+    -- Create authors table
+    CREATE TABLE IF NOT EXISTS authors (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(255) NOT NULL UNIQUE,
+        biography TEXT,
+        birth_year INT CHECK (birth_year > 1800 AND birth_year <= EXTRACT(YEAR FROM CURRENT_DATE)),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- Create books table
+    CREATE TABLE IF NOT EXISTS books (
+        id SERIAL PRIMARY KEY,
+        title VARCHAR(255) NOT NULL,
+        author_id INT NOT NULL,
+        isbn VARCHAR(20) UNIQUE NOT NULL,
+        published_year INT CHECK (published_year >= 1450),
+        price DECIMAL(10, 2) NOT NULL CHECK (price >= 0),
+        stock INT DEFAULT 0 CHECK (stock >= 0),
+        description TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (author_id) REFERENCES authors(id) ON DELETE CASCADE
+    );
+
+    -- Create indexes
+    CREATE INDEX IF NOT EXISTS idx_authors_name ON authors(name);
+    CREATE INDEX IF NOT EXISTS idx_books_author_id ON books(author_id);
+    CREATE INDEX IF NOT EXISTS idx_books_isbn ON books(isbn);
+
+    -- Seed data
+    INSERT INTO authors (name, biography, birth_year) VALUES
+    ('George Orwell', 'British author known for dystopian novels', 1903),
+    ('J.K. Rowling', 'Author of Harry Potter series', 1965),
+    ('Haruki Murakami', 'Japanese author of surreal fiction', 1949)
+    ON CONFLICT (name) DO NOTHING;
+
+    INSERT INTO books (title, author_id, isbn, published_year, price, stock, description) VALUES
+    ('1984', 1, '978-0451524935', 1949, 13.99, 50, 'Dystopian novel about totalitarianism'),
+    ('Animal Farm', 1, '978-0451526342', 1945, 9.99, 75, 'Political allegory using animals'),
+    ('Harry Potter and the Philosopher''s Stone', 2, '978-0439708180', 1997, 19.99, 100, 'Fantasy adventure for children'),
+    ('Kafka on the Shore', 3, '978-0099457312', 2002, 15.99, 40, 'Surreal narrative combining stories'),
+    ('Norwegian Wood', 3, '978-0099457299', 1987, 14.99, 45, 'Coming-of-age love story')
+    ON CONFLICT (isbn) DO NOTHING;
